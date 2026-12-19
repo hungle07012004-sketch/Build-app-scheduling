@@ -34,6 +34,7 @@ class SolverSettings(BaseModel):
     target_polish_generations: int = Field(500, ge=1, le=5000)
     due_group_days: Literal[0,1,3,7] = 3
     grouped_max_decodes: int = Field(12000, ge=32, le=100000)
+    grouped_time_limit: float = Field(600, gt=0, le=7200)
     grouped_use_incumbent: bool = False
 
 class ScheduleRequest(BaseModel):

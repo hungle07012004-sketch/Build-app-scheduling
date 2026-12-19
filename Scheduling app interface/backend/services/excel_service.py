@@ -48,6 +48,8 @@ def export(run_id):
     for a in algorithms:
         key={"CP-SAT":"exact_time_limit","MILP":"milp_time_limit"}.get(a["algorithm"])
         if key: limits.append(f'{a["algorithm"]}: {settings.get(key,600)} seconds')
+        elif a["algorithm"]=="MIN_TARDY_GROUPED_LNS_V5" and selected.get('metadata',{}).get('time_limit_sec_per_attempt'):
+            limits.append(f'Min Tardy: {selected["metadata"]["time_limit_sec_per_attempt"]} seconds per attempt (cooperative search limit)')
         elif a["algorithm"]=="SS Micro-GA Fast" and settings.get("micro_time_limit"):
             limits.append(f'SS Micro-GA Fast: {settings["micro_time_limit"]} seconds (shared search budget)')
         else: limits.append(f'{a["algorithm"]}: no wall-clock limit (iteration/decode budget)')
@@ -79,10 +81,16 @@ def export(run_id):
     sheet=wb.create_sheet("Detailed Schedule")
     if selected.get('metadata',{}).get('deadline_comparison'):
         guard=selected['metadata']
+        if guard.get('on_time_reference_disabled'):
+            summary.append(['On-time reference not used',guard['on_time_reference_disabled']['message']])
         if guard.get('on_time_reference_policy'):
             summary.append(['On-time policy','Keep validated zero-tardy reference unless search produces a no-worse on-time schedule'])
             summary.append(['Returned schedule origin',guard.get('returned_origin')])
             summary.append(['Search-produced tardy jobs',guard.get('search_produced_metrics',{}).get('tardy_jobs')])
+            if guard.get('on_time_reference_selection'):
+                summary.append(['Reference selection','Prepared exact job subset; fixed relaxed deadlines'])
+                summary.append(['Reference job count',guard['on_time_reference_selection']['jobs']])
+                summary.append(['Reference makespan (min)',guard.get('reference_cmax_min')])
         from pathlib import Path
         import json
         from backend.services.deadline_service import comparison

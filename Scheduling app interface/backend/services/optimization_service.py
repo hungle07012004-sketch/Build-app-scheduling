@@ -50,10 +50,9 @@ def prepare(request, preflight=True):
 def start(request):
     instance,errors,routing = prepare(request)
     if 'MIN_TARDY_GROUPED_LNS_V5' in routing['algorithms']:
-        import math
         n=len(instance['jobs'])
-        if not 6<=n<=255 or (n<=8 and request.settings.grouped_max_decodes>math.factorial(n)):
-            raise AppError('INVALID_INPUT','Grouped LNS requires 6..255 jobs and a budget no larger than the number of unique permutations.')
+        if n<1:
+            raise AppError('INVALID_INPUT','Select at least one job for Min Tardy.')
     from backend.services.v5_service import is_v5
     if is_v5(instance) and "MLPSO" in routing["algorithms"]:
         from backend.solver_v5.solve_mlpso_v3_instance import _effective_population_size

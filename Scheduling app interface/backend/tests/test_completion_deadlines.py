@@ -127,3 +127,26 @@ def test_on_time_reference_warm_start_and_retention(client):
     assert selected['metadata']['on_time_reference_warm_start']
     assert selected['metadata']['unique_full_decoder_calls']==32
     assert client.get(f'/api/schedules/{run_id}/export.xlsx').status_code==200
+    # Subset selection must not validate or reuse the full180 raw reference.
+    subset=copy.deepcopy(request)
+    subset['job_ids']=request['job_ids'][20:]
+    from backend.services.optimization_service import prepare as prepare_request
+    from backend.models.schemas import ScheduleRequest
+    frozen,issues,_=prepare_request(ScheduleRequest(**subset))
+    assert not issues,issues
+    assert len(frozen['jobs'])==160 and 'on_time_reference' not in frozen['metadata']
+    assert frozen['metadata']['on_time_reference_disabled']['selected_jobs']==160
+    assert all(j['due_min']==next(o['due_min'] for o in data['jobs'] if o['job_id']==j['job_id']) for j in frozen['jobs'])
+    assert 'on_time_reference' in data['metadata']
+    valid=client.post('/api/schedules/validate',json=subset)
+    assert valid.status_code==200 and valid.json()['valid'],valid.text
+    started=client.post('/api/schedules/run',json=subset)
+    assert started.status_code==202,started.text
+    result160=wait_result(client,started.json()['run_id'])
+    selected160=result160['selected']
+    assert selected160['feasible'],result160
+    assert len(selected160['metadata']['deadline_comparison']['jobs'])==160
+    assert selected160['metadata']['on_time_reference_disabled']['reason']=='JOB_SELECTION_CHANGED'
+    assert not selected160['metadata'].get('on_time_reference_warm_start')
+    assert not selected160['metadata'].get('on_time_reference_policy')
+    assert selected160['metadata']['unique_full_decoder_calls']==32

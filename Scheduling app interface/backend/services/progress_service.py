@@ -1,4 +1,6 @@
 import re
+import json
+import math
 from pathlib import Path
 
 def log_path(instance_path, algorithm):
@@ -11,6 +13,18 @@ def log_path(instance_path, algorithm):
 
 def read_progress(instance_path, algorithm):
     path=log_path(instance_path,algorithm)
+    if algorithm=='MIN_TARDY_GROUPED_LNS_V5':
+        # Atomic heartbeats include candidate generation and the audit phase,
+        # where no new decoder calls may finish for a while.
+        try:
+            candidates=sorted((path.parent/'glns').glob('seed-*/progress.json'),key=lambda p:p.stat().st_mtime,reverse=True)
+            if candidates:
+                value=json.loads(candidates[0].read_text(encoding='utf-8'))
+                if 0<=value['iteration']<=value['limit'] and all(v is None or math.isfinite(v)
+                        for v in (value['best_tardy_jobs'],value['best_total_tardiness_min'],value['best_makespan_min'],value['updated_at'],value['elapsed_sec'])):
+                    return value
+        except (OSError,ValueError,KeyError,TypeError):
+            pass
     if not path.exists():
         return None
     try:

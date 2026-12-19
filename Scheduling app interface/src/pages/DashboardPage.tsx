@@ -4,34 +4,14 @@ import { useState } from 'react';
 import { Plus, Layers, Cpu, ArrowUpRight } from 'lucide-react';
 import { Panel, MetricCard, metric } from '../components/aps';
 import RunHistory, {runContext} from '../components/RunHistory';
-import { MakespanTrend } from './AnalyticsPage';
+import { MakespanHistoryChart, WorkstationUtilizationChart } from '../components/DashboardCharts';
 import { useAppData } from '../AppData';
-import { WorkstationData } from '../data';
 import StatusChip from '../components/StatusChip';
 import { AlertCircle, Clock } from 'lucide-react';
 
 interface DashboardPageProps {
   onCreateSchedule: () => void;
   onViewResults: () => void;
-}
-
-// Simple SVG bar chart
-function UtilizationBar({ value, label }: { value: number | null; label: string }) {
-  const color = 'linear-gradient(90deg, #FF7900, #F5C542)';
-  return (
-    <div className="min-w-0">
-      <div className="flex items-start justify-between gap-3 mb-1">
-        <div className="min-w-0 break-words text-xs text-[#64748B]" title={label}>{label}</div>
-        <div className="shrink-0 text-xs font-semibold text-[#0F172A] text-right tabular-nums">{value === null ? '\u2014' : `${value.toFixed(2)}%`}</div>
-      </div>
-      <div className="h-5 bg-slate-100 rounded-full overflow-hidden">
-        <div
-          className="h-full rounded-full transition-all"
-          style={{ width: `${value ?? 0}%`, background: color }}
-        />
-      </div>
-    </div>
-  );
 }
 
 // Simple donut
@@ -91,7 +71,7 @@ export default function DashboardPage({ onCreateSchedule, onViewResults }: Dashb
   const history:any[]=overview.history||[];
   const now=Date.now();
   const recent=history.filter(r=>range==='All'||now-new Date(r.created_at).getTime()<=Number(range)*86400000);
-  const trend=recent.slice(0,12).reverse().map(r=>({id:r.id,value:r.makespan,key:r.comparison_key,context:runContext(r),label:runLabel(r),summary:algorithmName(r.algo)+' | '+shortRunContext(r)}));
+  const trend=recent.slice(0,12).reverse().map(r=>({id:r.id,value:r.makespan,key:r.comparison_key,context:runContext(r),label:runLabel(r),summary:algorithmName(r.algo)+' | '+shortRunContext(r),algorithm:r.algo,settings:r.search_settings}));
   const statuses=[['Completed','#10b981'],['In Progress','#2563eb'],['Scheduled','#8b5cf6'],['Unscheduled','#f59e0b'],['Delayed','#ef4444']].map(([label,color])=>({label,color,value:JOBS.filter(j=>j.status===label).length}));
   const upcoming=JOBS.filter(j=>['Unscheduled','Scheduled'].includes(j.status)).slice(0,5);
   const executionProgress=typeof overview.completed_jobs==='number'&&Number.isFinite(overview.completed_jobs)&&typeof overview.scheduled_jobs==='number'&&Number.isFinite(overview.scheduled_jobs)&&overview.scheduled_jobs>0&&overview.completed_jobs>=0&&overview.completed_jobs<=overview.scheduled_jobs
@@ -108,14 +88,11 @@ export default function DashboardPage({ onCreateSchedule, onViewResults }: Dashb
       <MetricCard label="Solver" value={<span className="text-lg">{accepted?algorithmName(overview.solver):'—'}</span>} source={accepted?(chosen?.proven_optimal?'Optimality proven':chosen?.feasible?'Feasible · optimality not proven':'Status not recorded'):'No accepted schedule'} icon={Cpu} tone="purple"/>
     </div>
     <p className="text-[11px] text-slate-500 mb-5 break-words">{accepted?<span title={overview.latest_accepted_schedule}>Accepted plan {overview.latest_accepted_schedule.slice(0,8)}… · {overview.accepted_applied?'Applied':'Not applied'} · Dataset {overview.accepted_dataset_id}</span>:'Accept a schedule to populate plan metrics.'} {dataset&&<span className="ml-2">Current data: {dataset.filename}</span>}</p>
-    <div className="grid grid-cols-1 xl:grid-cols-3 gap-5 mb-5">
-      <Panel title="Workstation Utilization (Accepted plan)" subtitle="Planned load / saved available time. Not measured utilization.">
-        <div className="space-y-3 max-h-72 overflow-y-auto pr-2">{(overview.workstations||[]).map((ws:WorkstationData)=><UtilizationBar key={ws.id} label={ws.id} value={accepted&&typeof ws.utilization==='number'&&Number.isFinite(ws.utilization)?ws.utilization:null}/>)}</div>
-        {!overview.workstations?.length&&<p className="text-xs text-slate-500 py-10">No resource data available.</p>}
-      </Panel>
-      <Panel title="Makespan History" subtitle="Historical tracking, not a benchmark. Lines only connect matching input and settings." action={<select aria-label="History period" className="border border-slate-200 rounded text-xs p-1" value={range} onChange={e=>setRange(e.target.value)}><option value="All">All dates</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option></select>}>
-        <MakespanTrend data={trend}/>
-      </Panel>
+    <div className="dashboard-chart-grid">
+      <WorkstationUtilizationChart resources={overview.workstations||[]} accepted={accepted}/>
+      <MakespanHistoryChart data={trend} filter={<select aria-label="History period" value={range} onChange={e=>setRange(e.target.value)}><option value="All">All dates</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option></select>}/>
+    </div>
+    <div className="mb-5">
       <Panel title="Job Status" subtitle="Current dataset · reported job status">
         <DonutChart data={statuses}/>
         <div className="mt-5 pt-4 border-t border-slate-100 text-xs text-slate-500">Execution across applied schedules: <strong className="text-slate-700">{metric(overview.completed_jobs,0)} / {metric(overview.scheduled_jobs,0)}</strong> completed.

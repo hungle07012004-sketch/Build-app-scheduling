@@ -28,6 +28,7 @@ def summary(row):
             "sha256":row["sha256"],"jobs":len(data["jobs"]),"workstations":len(data["station_master"]),
             "deadline_relaxation":data['metadata'].get('deadline_relaxation'),
             "on_time_reference":data['metadata'].get('on_time_reference'),
+            "prepared_subsets":data['metadata'].get('prepared_subsets'),
             "origin_datetime":data["metadata"]["origin_datetime"],
             "horizon_end_datetime":data["metadata"]["horizon_end_datetime"],"validation_status":"Valid"}
 

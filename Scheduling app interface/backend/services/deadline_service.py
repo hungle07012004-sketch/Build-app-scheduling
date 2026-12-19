@@ -32,6 +32,10 @@ def load_on_time_reference(data, storage_root=None):
     reference = data.get('metadata', {}).get('on_time_reference')
     if not reference:
         return None
+    if reference.get('input_signature'):
+        from backend.services.subset_reference_service import input_signature
+        if input_signature(data)!=reference['input_signature']:
+            raise ValueError('Prepared reference does not match exact jobs, deadlines, calendar or physical model')
     import json
     import re
     from backend.services import input_service
@@ -65,12 +69,15 @@ def keep_on_time_result(algorithm, result, data, reference):
         result=standardize(algorithm,dict(schedule=raw,feasible=True,**metrics,
                                          runtime_sec=previous.get('runtime_sec')),data)
         result['metadata']['search_metadata']=previous.get('metadata',{})
-        for key in ('unique_full_decoder_calls','completed_runs','runs','due_group_days'):
+        for key in ('unique_full_decoder_calls','completed_runs','runs','due_group_days',
+                    'search_stop_reason','time_limit_sec_per_attempt','on_time_reference_warm_start'):
             if key in previous.get('metadata',{}):result['metadata'][key]=previous['metadata'][key]
         result['status']='Feasible — validated reference retained'
     result['metadata'].update(on_time_reference_policy=True,deadline_reference_retained=retain,
         returned_origin='VALIDATED_REFERENCE' if retain else 'SEARCH',search_produced_metrics=search,
         reference_cmax_min=metrics['makespan_min'])
+    if data['metadata'].get('on_time_reference_selection'):
+        result['metadata']['on_time_reference_selection']=data['metadata']['on_time_reference_selection']
     assert result['feasible'] and result['tardy_jobs']==0
     return result
 

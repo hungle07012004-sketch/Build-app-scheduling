@@ -1,4 +1,4 @@
-"""Opt-in V5 MinTardy integration; reuse validated research search, not its data."""
+"""Opt-in Min Tardy App search with generic job counts and unchanged V5 physics."""
 import gzip
 import hashlib
 import json
@@ -88,7 +88,8 @@ def store_incumbent(path,data,digest,raw,metrics):
 
 
 def solve(path,settings,*,warm_chromosome=None,evidence_dir=None,incumbent_dir=None):
-    from experiments.due_group_guided_lns_v5.guidance import search_class,search
+    from backend.services.algorithms.grouped_lns_guidance import search_class,search
+    from backend.services.algorithms.grouped_lns_encoding import pack
     from backend.solver_v5 import solve_improved_ga_instance as ga
     path=Path(path);original=path.read_bytes();digest=hashlib.sha256(original).hexdigest()
     data=json.loads(original);issues=validate(data)
@@ -99,10 +100,14 @@ def solve(path,settings,*,warm_chromosome=None,evidence_dir=None,incumbent_dir=N
         reference_raw,_ = load_on_time_reference(data, path.parents[2])
         warm_chromosome=[r['Job_ID'] for r in reference_raw if r.get('Operation_Code')=='PRE']
         reference_warm=True
-    n=len(data['jobs']);budget=int(settings.get('grouped_max_decodes',12000));days=int(settings.get('due_group_days',3))
-    if not 6<=n<=255:raise ValueError('Grouped LNS currently supports 6..255 jobs')
-    if days not in (0,1,3,7) or budget<32 or (n<=8 and budget>math.factorial(n)):
+    n=len(data['jobs']);requested_budget=int(settings.get('grouped_max_decodes',12000));days=int(settings.get('due_group_days',3))
+    if n<1:raise ValueError('Select at least one job')
+    if days not in (0,1,3,7) or requested_budget<32:
         raise ValueError('Invalid grouping window or unique decoder budget')
+    time_limit=float(settings.get('grouped_time_limit',600))
+    if not math.isfinite(time_limit) or not 0<time_limit<=7200:
+        raise ValueError('Min Tardy time limit must be positive and at most7200 seconds')
+    budget=min(requested_budget,math.factorial(n)) if n<=8 else requested_budget
     root=long_path(Path(evidence_dir) if evidence_dir else path.parent/'glns')
     root.mkdir(parents=True,exist_ok=False)
     cache_root=long_path(Path(incumbent_dir) if incumbent_dir else path.parent.parent.parent/'grouped_lns_incumbents')
@@ -124,20 +129,22 @@ def solve(path,settings,*,warm_chromosome=None,evidence_dir=None,incumbent_dir=N
                 self.validation_wall+=time.perf_counter()-tick;self.validations+=1
                 return search.Elite(ch,metrics,search.guidance(self.dec,raw),gzip.compress(json.dumps(raw).encode()),dict(status='PASS'))
         # Build input-only seeds when no exact-input incumbent is enabled.
-        from experiments.min_tardy_enhanced_v5.search import decoder
+        from backend.services.algorithms.grouped_lns_search import decoder
         dec=decoder(data)
         candidate=warm_chromosome
         if candidate is None and incumbent:
             candidate=[r['Job_ID'] for r in incumbent['raw_schedule'] if r.get('Operation_Code')=='PRE']
         if candidate is not None:
             if len(candidate)!=n or set(candidate)!=set(dec.jobs):raise ValueError('Warm start does not match exact job IDs')
-            warm=bytes(dec.job_index[j] for j in candidate)
+            warm=pack(dec.job_index[j] for j in candidate)
         else:
-            seeds=ga._deterministic_seeds(dec,True)
+            seeds=ga._deterministic_seeds(dec,n<=255)
             warm=min(seeds,key=lambda ch:ga.structural_surrogate(ch,dec))
         obj=AppSearch(data,warm,seed,budget,folder,lambda message:print(message,flush=True))
+        obj.time_limit_sec=time_limit
+        repair.check_stop=obj.check_limits
         result=obj.run();raw=result['raw_schedule'];metrics=checked_raw(raw,data)
-        if result['counts']['unique_full_decodes']!=budget:raise ValueError('Incomplete decoder budget')
+        if not 0<result['counts']['unique_full_decodes']<=budget:raise ValueError('Invalid decoder accounting')
         (folder/'winner_raw.json.gz').write_bytes(gzip.compress(json.dumps(raw).encode()))
         (folder/'trace.json.gz').write_bytes(gzip.compress(json.dumps(result['trace']).encode()))
         (folder/'audits.json').write_text(json.dumps(result['audits'],default=str),encoding='utf-8')
@@ -155,6 +162,9 @@ def solve(path,settings,*,warm_chromosome=None,evidence_dir=None,incumbent_dir=N
         search_output_metrics=search_metrics,returned_metrics=metrics,
         unique_full_decoder_calls=sum(r['counts']['unique_full_decodes'] for r in runs),
         audit_decoder_calls=sum(r['counts']['audit_decodes'] for r in runs),
-        initialization_decoder_calls=24*len(runs),export_validation_decoder_calls=0,
+        initialization_decoder_calls=sum(r['counts']['initialization_decodes'] for r in runs),export_validation_decoder_calls=0,
+        requested_decodes_per_attempt=requested_budget,effective_decodes_per_attempt=budget,
+        time_limit_sec_per_attempt=time_limit,
+        search_stop_reason=best['counts']['stop_reason'],
         best_seed=best['seed'],runs=len(runs),completed_runs=len(runs),on_time_reference_warm_start=reference_warm,
         runtime_sec=time.perf_counter()-started,run_summaries=[{k:v for k,v in r.items() if k not in ('raw','chromosome')} for r in runs])

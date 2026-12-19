@@ -28,7 +28,8 @@ def availability(v5):
         'due_date_hybrid_search/hybrid_search.py', 'cmax_due_date_tradeoff/run_experiment.py',
         'due_date_grouping_ga_v5/due_date_grouping.py', 'tardiness_root_cause_92/helpers.py',
     )
-    grouped = v5 and exists('backend/services/algorithms','grouped_lns_adapter.py') and all(exists('experiments',f) for f in grouped_sources)
+    grouped = v5 and all(exists('backend/services/algorithms',f) for f in
+        ('grouped_lns_adapter.py','grouped_lns_search.py','grouped_lns_repair.py','grouped_lns_guidance.py','grouped_lns_encoding.py')) and all(exists('experiments',f) for f in grouped_sources)
     return {
         "MIN_TARDY_GROUPED_LNS_V5": {"available": bool(grouped), "reason": "" if grouped else "Requires V5 data and the packaged grouped LNS search modules."},
         "CP-SAT": {"available": bool(cp), "reason": "" if cp else "CP-SAT is available only with compatible V5 data and OR-Tools installed."},

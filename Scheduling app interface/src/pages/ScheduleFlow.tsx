@@ -3,7 +3,7 @@ import { taskJobIds, type GanttTask, type Job } from '../data';
 import { useAppData, type Dataset } from '../AppData';
 import { api, post, ApiError, downloadJson, downloadExcel } from '../api';
 import { algorithmSettings } from '../algorithmSettings';
-import { algorithmName } from '../algorithms';
+import { algorithmName, MIN_TARDY_DISPLAY_NAME } from '../algorithms';
 import { PageHeading, WorkflowSteps, Panel, MetricCard, metric } from '../components/aps';
 import { Clock, Layers, Timer, CalendarClock } from 'lucide-react';
 import ApiNotice from '../components/ApiNotice';
@@ -12,10 +12,15 @@ import StatusChip from '../components/StatusChip';
 import OperationTable from '../components/OperationTable';
 import GanttChart, { type CalendarWindow } from '../components/GanttChart';
 import { Search, ChevronRight, ArrowLeft, Loader2, Download, RotateCcw, Save } from 'lucide-react';
+const timeBudgets:Record<string,{key:string;defaultSeconds:number;label:string}>={
+  'CP-SAT':{key:'exact_time_limit',defaultSeconds:120,label:'CP-SAT'},
+  'SS Micro-GA Fast':{key:'micro_time_limit',defaultSeconds:120,label:'GA'},
+  'MIN_TARDY_GROUPED_LNS_V5':{key:'grouped_time_limit',defaultSeconds:600,label:MIN_TARDY_DISPLAY_NAME+' (Min Tardy)'},
+};
 const parameterLabel=(key:string)=>({
   ga_mutation_rate:'Mutation rate (base)',ga_crossover_rate:'Crossover rate',micro_mutation_rate:'Mutation rate (base)',micro_crossover_rate:'Crossover rate',mlpso_mr:'Mutation probability (mr)',mlpso_pcr:'Personal-best crossover (pcr)',mlpso_gcr:'Group-best crossover (gcr)',
   micro_no_improve:'Stop after epochs without improvement (0 = off)',micro_min_epochs:'Minimum epochs before early stop',micro_time_limit:'GA search budget (seconds)',
-  due_group_days:'Due-date grouping window',grouped_max_decodes:'Unique full decoder calls per attempt',runs:'Independent attempts',seed_base:'Random seed (repeatability)',exact_time_limit:'CP-SAT time limit (seconds)',
+  due_group_days:'Due-date grouping window',grouped_max_decodes:'Unique full decoder calls per attempt',grouped_time_limit:MIN_TARDY_DISPLAY_NAME+' time limit per attempt (seconds)',runs:'Independent attempts',seed_base:'Random seed (repeatability)',exact_time_limit:'CP-SAT time limit (seconds)',
   exact_workers:'CPU workers (0 = automatic)',micro_population:'Candidate schedules per generation',
   micro_generations:'Maximum search epochs',micro_max_decodes:'Maximum schedule evaluations per run',
   ga_population:'GA candidate schedules',ga_generations:'GA search generations',
@@ -98,7 +103,6 @@ function SelectJobsStep({ onNext, initial, busy, settings }: { settings:Record<s
         <p className="text-[11px] text-slate-400 mt-4">Not checked for this selection yet. Detailed issues and search settings appear in the next step.</p>
       </Panel>
     </div>
-    {dataset?.deadline_relaxation && <p className="mt-3 rounded-lg bg-amber-50 border border-amber-200 p-3 text-sm">Đang dùng deadline đã nới cho {dataset.deadline_relaxation.changed_jobs} jobs theo lịch {dataset.deadline_relaxation.source_run_id.slice(0,12)}. {dataset.on_time_reference?'Đã bật giữ lịch tham chiếu 0 trễ; chọn đủ jobs và giữ calendar để dùng lịch này.':'Due mới được cố định khi chạy; không bảo đảm lần xếp lại có 0 jobs trễ.'} Kết quả và Excel sẽ đối chiếu cả due gốc.</p>}
     <div className="sticky bottom-0 mt-5 flex flex-wrap justify-between items-center gap-3 bg-white border border-slate-200 rounded-lg px-4 py-3 shadow-sm">
       <span className="text-xs text-slate-500">Selected: <strong className="text-slate-800">{selected.size} jobs</strong> · {schedulingMethodName(algorithmChoice?algorithmChoice.split('|'):[])}</span>
       <button disabled={selected.size===0||!start||!end||busy} onClick={()=>onNext(selected,start,end,algorithmChoice?algorithmChoice.split('|'):[])} className="aps-primary">{busy?'Validating…':'Validate Data'}<ChevronRight size={16}/></button>
@@ -110,7 +114,7 @@ function SelectJobsStep({ onNext, initial, busy, settings }: { settings:Record<s
 
 interface Issue { entity:string; field:string; message:string; }
 interface Validation { valid:boolean; issues:Issue[]; size:number; classification:string; algorithms:string[]; schema_version?:string; }
-interface AlgorithmResult { algorithm:string; feasible:boolean; proven_optimal:boolean; status:string; makespan_min:number|null; total_tardiness_min:number|null; total_flow_time_min:number|null; tardy_jobs?:number; runtime_sec:number|null; operations:GanttTask[]; message?:string; validation_issues?:Issue[]; metadata?: {status_name?:string; search_stop_reason?:string; completed_runs?:number; runs?:number; working_calendar_policy?:string; best_bound_min?:number|null; relative_gap?:number|null; N_pre_overdue?:number; due_group_days?:number; total_jobs?:number; tardy_percent?:number; otd_percent?:number; incumbent_fallback?:boolean; unique_full_decoder_calls?:number; on_time_reference_policy?:boolean;deadline_reference_retained?:boolean;search_produced_metrics?:{tardy_jobs?:number;makespan_min?:number};deadline_comparison?:{original_tardy_jobs:number;adjusted_tardy_jobs:number}}; }
+interface AlgorithmResult { algorithm:string; feasible:boolean; proven_optimal:boolean; status:string; makespan_min:number|null; total_tardiness_min:number|null; total_flow_time_min:number|null; tardy_jobs?:number; runtime_sec:number|null; operations:GanttTask[]; message?:string; validation_issues?:Issue[]; metadata?: {status_name?:string; search_stop_reason?:string; completed_runs?:number; runs?:number; working_calendar_policy?:string; best_bound_min?:number|null; relative_gap?:number|null; N_pre_overdue?:number; due_group_days?:number; total_jobs?:number; tardy_percent?:number; otd_percent?:number; incumbent_fallback?:boolean; unique_full_decoder_calls?:number; on_time_reference_disabled?:{message:string};on_time_reference_policy?:boolean;deadline_reference_retained?:boolean;search_produced_metrics?:{tardy_jobs?:number;makespan_min?:number};deadline_comparison?:{original_tardy_jobs:number;adjusted_tardy_jobs:number}}; }
 interface RunResult { selection_mode?:string; routing_reason?:string; request?: {dataset_id:string; horizon_start:string; horizon_end:string}; run_id:string; status:string; algorithms:AlgorithmResult[]; selected:AlgorithmResult|null; selection_reason:string; accepted_at?:string; applied_at?:string; }
 const number = (value: number|null|undefined) => value == null ? '\u2014' : value.toLocaleString(undefined,{maximumFractionDigits:2});
 
@@ -189,7 +193,7 @@ function ResultStep({result,onRunAgain,onAdjust,onDone,onUpdated,onUseLatest,onD
         <MetricCard label="Computation Time" value={metric(selected?.runtime_sec)+' s'} icon={Timer} tone="amber"/>
       </div>
       {selected?.algorithm==='MIN_TARDY_GROUPED_LNS_V5' && <div data-testid="grouped-lns-metrics" className="mt-2 rounded-lg border border-blue-200 bg-blue-50 p-3 text-xs text-blue-900">
-        <strong>Min Tardy · current dataset deadlines</strong>
+        <strong>{MIN_TARDY_DISPLAY_NAME} · Min Tardy (LNS) · current dataset deadlines</strong>
         <div className="mt-1 flex flex-wrap gap-x-5 gap-y-1">
           <span>Jobs: {selected.metadata?.total_jobs}</span><span>Tardy jobs: {selected.tardy_jobs} ({number(selected.metadata?.tardy_percent)}%)</span>
           <span>OTD: {number(selected.metadata?.otd_percent)}%</span><span>Total Tardiness: {number(selected.total_tardiness_min)} min</span>
@@ -222,10 +226,6 @@ function ResultStep({result,onRunAgain,onAdjust,onDone,onUpdated,onUseLatest,onD
       <p className="mt-2">Job đúng hạn giữ due cũ. Lịch này sẽ có 0 jobs trễ theo due mới, Cmax vẫn {number(deadlinePreview.reference_cmax_min)} phút. Khi xếp lại có thể phát sinh jobs trễ. App tạo bộ dữ liệu mới, giữ nguyên dữ liệu và lịch gốc.</p>
       <details className="mt-2"><summary>Xem thay đổi từng job (phút từ origin)</summary><table className="w-full mt-2"><thead><tr><th>Job</th><th>Due gốc</th><th>Due mới</th><th>Nới thêm</th></tr></thead><tbody>{deadlinePreview.changes.map(r=><tr key={r.job_id}><td>{r.job_id}</td><td>{number(r.original_due_min)}</td><td>{number(r.adjusted_due_min)}</td><td>{number(r.extension_min)}</td></tr>)}</tbody></table></details>
       <div className="flex gap-3 mt-3"><button disabled={busy} className="aps-primary" onClick={async()=>{setBusy(true);setError('');try{const created=await post('/schedules/'+result.run_id+'/relaxed-deadlines');await onDeadlineDataset(created.dataset);}catch(e){setError((e as Error).message);}finally{setBusy(false);}}}>{busy?'Đang tạo…':'Tạo dữ liệu deadline mới & chọn lịch chạy'}</button><button disabled={busy} onClick={()=>setDeadlinePreview(null)}>Đóng</button></div>
-    </div>}
-    {selected?.metadata?.deadline_comparison && <div data-testid="deadline-comparison" className="shrink-0 m-3 p-3 border border-amber-200 rounded-lg bg-amber-50 text-sm">
-      <strong>Deadline đã nới và cố định từ lịch tham chiếu</strong><p>Jobs trễ theo due gốc: {selected.metadata.deadline_comparison.original_tardy_jobs} · Theo due mới: {selected.metadata.deadline_comparison.adjusted_tardy_jobs}. Xem từng job trong Excel “Deadline Comparison”.</p>
-      {selected.metadata.on_time_reference_policy && <p className="mt-1">{selected.metadata.deadline_reference_retained?'Đang giữ lịch tham chiếu đã kiểm định 0 trễ; lần tìm kiếm này chưa tạo lịch tốt hơn.':'Lịch do lần tìm kiếm này tạo ra đáp ứng chính sách 0 trễ và không làm Cmax xấu hơn lịch tham chiếu.'} Jobs trễ của nghiệm search: {selected.metadata.search_produced_metrics?.tardy_jobs ?? 'Không có nghiệm hợp lệ'}.</p>}
     </div>}
     <div className="flex shrink-0 flex-wrap items-center gap-1 px-4 pt-1 bg-white border-b border-slate-200">
       {(['gantt','details','comparison'] as const).map(t=><button key={t} onClick={()=>setTab(t)} className={'px-4 py-2.5 text-sm font-medium border-b-2 -mb-px '+(tab===t?'border-[#2563EB] text-[#2563EB]':'border-transparent text-[#64748B]')}>{t==='gantt'?'Gantt View':t==='details'?'Schedule Table':'Algorithm Comparison'}</button>)}
@@ -312,7 +312,11 @@ export default function ScheduleFlow({onDone}: {onDone:()=>void}) {
     <div className="bg-white rounded-2xl border border-slate-200 shadow-sm w-full max-w-lg p-8">
       <Loader2 size={28} className="text-[#2563EB] animate-spin mx-auto mb-4"/><h2 className="text-lg font-bold text-center">Optimizing Production Schedule</h2>
       <p className="text-sm text-center text-[#64748B] my-3">{status?.status || 'Loading run...'} · Elapsed {status?.created_at?Math.max(0,Math.floor((tick-new Date(status.created_at).getTime())/1000)):0}s</p>
-      <div className="grid gap-4">{status?.algorithms?.map((a:any)=><div key={a.algorithm} className="bg-slate-50 rounded-xl p-4 border border-slate-100"><strong>{algorithmName(a.algorithm)}</strong><span className="float-right text-sm text-[#64748B]">{a.status}</span>{a.progress && <p className="text-sm mt-2">{a.progress.scope}: {a.progress.iteration}/{a.progress.limit} · Best makespan {number(a.progress.best_makespan_min)} min</p>}{a.result?.makespan_min != null && <p className="text-sm mt-2">Makespan: {number(a.result.makespan_min)} min</p>}</div>)}</div>
+      <div className="grid gap-4">{status?.algorithms?.map((a:any)=><div key={a.algorithm} className="bg-slate-50 rounded-xl p-4 border border-slate-100"><strong>{algorithmName(a.algorithm)}</strong><span className="float-right text-sm text-[#64748B]">{a.status}</span>{a.progress && <>
+        <p className="text-sm mt-2">{a.progress.scope}: {a.progress.iteration}/{a.progress.limit}{a.progress.best_tardy_jobs!=null && <> · Best tardy jobs {a.progress.best_tardy_jobs}</>}{a.progress.best_makespan_min!=null && <> · Best makespan {number(a.progress.best_makespan_min)} min</>}</p>
+        {a.progress.phase && <p className="text-sm mt-1">{({initialization:'Building initial schedules',candidate_generation:'Generating and repairing candidates',decoding:'Evaluating schedules',screening_audit:'Checking screened candidates',finished:'Search finished'} as Record<string,string>)[a.progress.phase] || a.progress.phase} · {number(a.progress.elapsed_sec)} seconds{a.progress.time_limit_sec!=null && <> / {number(a.progress.time_limit_sec)} seconds per attempt</>}</p>}
+        {a.progress.updated_at && Date.now()/1000-a.progress.updated_at>90 && <p className="text-sm mt-1 text-amber-700">No progress update for {Math.floor(Date.now()/1000-a.progress.updated_at)} seconds. The worker may be busy or interrupted.</p>}
+      </>}{a.result?.makespan_min != null && <p className="text-sm mt-2">Makespan: {number(a.result.makespan_min)} min</p>}</div>)}</div>
       <p className="text-xs text-slate-400 mt-4">Results appear when each solver finishes. You can leave this page and return to the run.</p>
     </div></div>;
   if(validation) return <div className="flex-1 overflow-auto"><div className="aps-page">
@@ -325,11 +329,11 @@ export default function ScheduleFlow({onDone}: {onDone:()=>void}) {
       <p className="text-xs text-slate-500">Runs: {previewCurrent?activeAlgorithms.map(algorithmName).join(' + '):'Checking selection...'}</p>
       <SchedulingMethod jobCount={validation.size} v5={validation.schema_version==='AL13_BENCHMARK_V5'} value={request?.algorithms || []} onChange={algorithms=>void validate(new Set(request.job_ids),request.horizon_start,request.horizon_end,algorithms)} disabled={busy} previewRequest={previewRequest} onPreview={(data,key)=>setPreview({data,key})}/>
       {validation.issues.map((e,i)=><p key={i} className="text-sm text-red-600">{e.entity} · {e.field}: {e.message}</p>)}
-      {validation.schema_version==='AL13_BENCHMARK_V5' && activeAlgorithms.some(a=>a==='CP-SAT'||a==='SS Micro-GA Fast') && <section aria-label="Optimization Time" className="rounded-lg border border-slate-200 p-3">
+      {validation.schema_version==='AL13_BENCHMARK_V5' && activeAlgorithms.some(a=>timeBudgets[a]) && <section aria-label="Optimization Time" className="rounded-lg border border-slate-200 p-3">
         <h3 className="text-sm font-semibold mb-2">Optimization Time</h3>
-        <div className="flex flex-wrap gap-2">{[60,120,300,600,900].map(seconds=><button key={seconds} type="button" aria-pressed={activeAlgorithms.every(a=>Number(settings[a==='CP-SAT'?'exact_time_limit':'micro_time_limit']??120)===seconds)} onClick={()=>setSettings({...settings,exact_time_limit:seconds,micro_time_limit:seconds})} className="border border-slate-200 rounded-lg px-3 py-1.5 text-sm aria-pressed:bg-blue-50 aria-pressed:border-blue-400">{seconds} sec{seconds>=600?` (${seconds/60} min)`:""}</button>)}</div>
-        <div className="flex flex-wrap gap-3 mt-3">{activeAlgorithms.filter(a=>a==='CP-SAT'||a==='SS Micro-GA Fast').map(a=>{const key=a==='CP-SAT'?'exact_time_limit':'micro_time_limit';return <label key={a} className="text-xs text-slate-500">{a==='CP-SAT'?'CP-SAT':'GA'} custom seconds<input aria-label={a+' time budget'} type="number" min={1} max={7200} className="block border border-slate-200 rounded p-2 mt-1" value={settings[key]??120} onChange={e=>setSettings({...settings,[key]:Number(e.target.value)})}/></label>;})}</div>
-        <p className="text-xs text-slate-500 mt-2">Computation time is separate from the production calendar. Search may finish early. Setup, the current evaluation and final schedule validation can add time. GA shares this budget across all attempts.</p>
+        <div className="flex flex-wrap gap-2">{[60,120,300,600,900].map(seconds=><button key={seconds} type="button" aria-pressed={activeAlgorithms.filter(a=>timeBudgets[a]).every(a=>Number(settings[timeBudgets[a].key]??timeBudgets[a].defaultSeconds)===seconds)} onClick={()=>setSettings({...settings,exact_time_limit:seconds,micro_time_limit:seconds,...(activeAlgorithms.includes('MIN_TARDY_GROUPED_LNS_V5')?{grouped_time_limit:seconds}:{})})} className="border border-slate-200 rounded-lg px-3 py-1.5 text-sm aria-pressed:bg-blue-50 aria-pressed:border-blue-400">{seconds} sec{seconds>=600?` (${seconds/60} min)`:""}</button>)}</div>
+        <div className="flex flex-wrap gap-3 mt-3">{activeAlgorithms.filter(a=>timeBudgets[a]).map(a=>{const budget=timeBudgets[a];return <label key={a} className="text-xs text-slate-500">{budget.label} custom seconds<input aria-label={a+' time budget'} type="number" min={1} max={7200} className="block border border-slate-200 rounded p-2 mt-1" value={settings[budget.key]??budget.defaultSeconds} onChange={e=>setSettings({...settings,[budget.key]:Number(e.target.value)})}/></label>;})}</div>
+        <p className="text-xs text-slate-500 mt-2">Computation time is separate from the production calendar. Search may finish early. Setup, the current evaluation and final schedule validation can add time.{activeAlgorithms.includes('SS Micro-GA Fast')&&' GA shares this budget across all attempts.'}{activeAlgorithms.includes('MIN_TARDY_GROUPED_LNS_V5')&&' Min Tardy applies this limit per attempt and may finish earlier at its decoder-call limit.'}</p>
       </section>}
       {validation.schema_version==='AL13_BENCHMARK_V5' && activeAlgorithms.includes('MLPSO') && <p className="text-xs text-slate-500">MLPSO V3 uses iteration and evaluation limits per attempt, with no wall-clock cap. Configure these in Advanced settings.</p>}
       <details><summary className="text-sm text-[#64748B] cursor-pointer">Advanced settings</summary><div className="grid grid-cols-2 gap-3 mt-3">

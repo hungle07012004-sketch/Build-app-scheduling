@@ -112,11 +112,17 @@ def freeze(source, request):
     if not origin<=start<end<=parse_datetime(data["metadata"]["horizon_end_datetime"]):
         raise AppError("INVALID_HORIZON","Selection must stay inside the uploaded V5 calendar.")
     lo,hi=(start-origin).total_seconds()/60,(end-origin).total_seconds()/60
+    if data['metadata'].get('on_time_reference') and set(ids)!={j['job_id'] for j in source['jobs']}:
+        reference=data['metadata'].pop('on_time_reference')
+        data['metadata']['on_time_reference_disabled']=dict(reason='JOB_SELECTION_CHANGED',
+            reference_id=reference['id'],reference_jobs=len(source['jobs']),selected_jobs=len(ids),
+            message='Running independently for the selected jobs; the full-job on-time reference is not used. Zero tardiness is not guaranteed.')
     for key in ("jobs","job_operations","precedence","oil_cycles"):
         data[key]=[r for r in data[key] if r["job_id"] in ids]
     data["metadata"].update(size=len(ids),selected_job_ids=ids,horizon_start_min=lo,horizon_end_min=hi,
         horizon_start_datetime=start.isoformat(sep=" "),horizon_end_datetime=end.isoformat(sep=" "))
-    return display_fields(apply_to_new_instance(data))
+    from backend.services.subset_reference_service import attach_prepared_reference
+    return attach_prepared_reference(display_fields(apply_to_new_instance(data)),source)
 
 
 def standardize(algorithm, raw, data):
@@ -181,6 +187,8 @@ def standardize(algorithm, raw, data):
                 "resourceUnits":resource_text,"status":"Scheduled"})
     optimal=feasible and algorithm=="CP-SAT" and raw.get("proven_optimal") is True
     deadline_metadata = {}
+    if data['metadata'].get('on_time_reference_disabled'):
+        deadline_metadata['on_time_reference_disabled']=data['metadata']['on_time_reference_disabled']
     if feasible and data['metadata'].get('deadline_relaxation'):
         from backend.services.deadline_service import comparison
         deadline_metadata['deadline_comparison'] = comparison(data, operations)
